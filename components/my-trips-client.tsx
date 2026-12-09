@@ -42,10 +42,12 @@
  * Requirements: 27.1, 27.2, 27.3, 27.4, 27.5, 27.6, 27.7, 27.8, 27.9.
  */
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import AuthLanding from "@/components/auth-landing";
+import { useDestinationImage } from "@/components/destination-image";
+import { formatInr, summarizeTrip, type TripCardSummary } from "@/lib/trip-card-summary";
 import { usePageAssistantContext } from "@/components/use-page-assistant-context";
 import { illustration } from "@/lib/illustrations";
 import type { IdentityProviderPolicy, IdentitySession } from "@/lib/identity";
@@ -544,7 +546,7 @@ export default function MyTripsClient({ providerPolicy, session }: MyTripsClient
 }
 
 /** A single trip / booking card — a clean white surface, fully legible. */
-function TripCard({
+export function TripCard({
   trip,
   kind,
   open,
@@ -572,14 +574,23 @@ function TripCard({
   // Each card surfaces exactly one orange Primary_Action (Req 13.2): "Resume in
   // Planner" when the itinerary is resumable, otherwise the "View" control.
   const viewIsPrimary = !resumeHref;
+  const summary = useMemo(() => summarizeTrip(trip), [trip]);
+  const chips = tripChips(summary);
 
   return (
     <article
       className={`card motion-rise my-trips__card my-trips__card--${kind}`}
     >
+      <TripPhoto summary={summary} fallbackTitle={trip.name} />
       <div className="my-trips__card-head">
         <div>
-          <h3 className="my-trips__card-title">{trip.name}</h3>
+          {chips.length > 0 && (
+            <ul className="my-trips__chips" aria-label="Trip facts">
+              {chips.map((c) => (
+                <li key={c} className="my-trips__chip">{c}</li>
+              ))}
+            </ul>
+          )}
           <p className="my-trips__card-meta">
             <span className={`my-trips__badge my-trips__badge--${kind}`}>
               {kind === "booking" ? "Confirmed booking" : "Itinerary"}
@@ -636,55 +647,132 @@ function TripCard({
 
       {open && (
         <div id={detailId} className="my-trips__detail">
-          <dl className="my-trips__detail-list">
-            <div className="row">
-              <dt>Status</dt>
-              <dd>{trip.status}</dd>
-            </div>
-            <div className="row">
-              <dt>Created</dt>
-              <dd>{formatDate(trip.createdAt) ?? "—"}</dd>
-            </div>
-            <div className="row">
-              <dt>Last updated</dt>
-              <dd>{updated ?? "—"}</dd>
-            </div>
-          </dl>
-          <TripPayload payload={trip.payload} />
+          <TripItinerary summary={summary} resumeHref={resumeHref} />
+          <p className="my-trips__meta-row">
+            <span>Status: {trip.status}</span>
+            <span>Created: {formatDate(trip.createdAt) ?? "—"}</span>
+            <span>Last updated: {updated ?? "—"}</span>
+          </p>
         </div>
       )}
     </article>
   );
 }
 
-/** Render the stored payload summary (sensitive fields are already stripped). */
-function TripPayload({ payload }: { payload: Record<string, unknown> }) {
-  const entries = Object.entries(payload);
-  if (entries.length === 0) {
-    return <p className="my-trips__payload-empty">No saved details for this trip yet.</p>;
-  }
+/** Short fact chips under the title: dates, nights, travellers, budget, diet. */
+function tripChips(s: TripCardSummary): string[] {
+  const chips: string[] = [];
+  if (s.dateRange) chips.push(s.dateRange);
+  if (s.nights !== undefined) chips.push(`${s.nights} ${s.nights === 1 ? "night" : "nights"}`);
+  else if (s.dayCount !== undefined) chips.push(`${s.dayCount} ${s.dayCount === 1 ? "day" : "days"}`);
+  if (s.travellers) chips.push(s.travellers);
+  if (s.budget) chips.push(s.budget);
+  if (s.diet) chips.push(s.diet);
+  if (s.pace) chips.push(`${s.pace} pace`);
+  return chips;
+}
+
+/**
+ * Destination photo at the top of a card. The single /api/image request (through
+ * the shared `useDestinationImage` hook) starts only once the card scrolls near
+ * the viewport. Until then, and if no photo resolves, a gradient frame is shown.
+ */
+function TripPhoto({ summary, fallbackTitle }: { summary: TripCardSummary; fallbackTitle: string }) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [near, setNear] = useState(false);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === "undefined") {
+      setNear(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setNear(true);
+          io.disconnect();
+        }
+      },
+      { rootMargin: "200px" },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+
+  const query = summary.destination ?? "";
+  const heading = summary.title ?? (fallbackTitle.trim() ? "Saved trip" : "Untitled trip");
   return (
-    <dl className="my-trips__detail-list">
-      {entries.map(([key, value]) => (
-        <div className="row" key={key}>
-          <dt>{key}</dt>
-          <dd>{renderValue(value)}</dd>
-        </div>
-      ))}
-    </dl>
+    <div ref={ref} className="my-trips__photo">
+      {near && query ? <TripPhotoImage query={query} /> : <div className="my-trips__photo-fallback" aria-hidden="true" />}
+      <div className="my-trips__photo-scrim" aria-hidden="true" />
+      <div className="my-trips__photo-text">
+        {summary.destination && (
+          <p className="my-trips__photo-route">
+            {summary.origin ? `${summary.origin} → ${summary.destination}` : summary.destination}
+          </p>
+        )}
+        <h3 className="my-trips__card-title my-trips__photo-title">{heading}</h3>
+      </div>
+    </div>
   );
 }
 
-function renderValue(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
-    return String(value);
+function TripPhotoImage({ query }: { query: string }) {
+  const { url, srcSet, alt, onError } = useDestinationImage(query, 0, "card");
+  return url ? (
+    // eslint-disable-next-line @next/next/no-img-element
+    <img className="my-trips__photo-img" src={url} srcSet={srcSet} alt={alt || query} loading="lazy" onError={onError} />
+  ) : (
+    <div className="my-trips__photo-fallback my-trips__photo-fallback--loading" aria-hidden="true" />
+  );
+}
+
+/** Readable day-by-day itinerary, or an empty state when nothing was saved. */
+function TripItinerary({ summary, resumeHref }: { summary: TripCardSummary; resumeHref: string | null }) {
+  if (summary.days.length === 0) {
+    return (
+      <div className="my-trips__no-itinerary">
+        <p className="my-trips__no-itinerary-title">No itinerary saved yet</p>
+        <p className="my-trips__payload-empty">
+          This trip was saved before a plan was generated. Open it in the Planner to build the day-by-day plan.
+        </p>
+        {resumeHref && (
+          <Link href={resumeHref} className="my-trips__action my-trips__action--resume">
+            Resume in Planner
+          </Link>
+        )}
+      </div>
+    );
   }
-  try {
-    return JSON.stringify(value);
-  } catch {
-    return "—";
-  }
+  return (
+    <div className="my-trips__itinerary">
+      {summary.totalInr !== undefined && (
+        <p className="my-trips__total">Estimated total: <strong>{formatInr(summary.totalInr)}</strong></p>
+      )}
+      <ol className="my-trips__days">
+        {summary.days.map((d) => (
+          <li key={d.day} className="my-trips__day">
+            <h4 className="my-trips__day-title">
+              Day {d.day}
+              {d.date ? ` · ${d.date}` : ""}
+              {d.title ? ` · ${d.title}` : ""}
+            </h4>
+            {d.stops.length > 0 && (
+              <ul className="my-trips__stops">
+                {d.stops.map((s, i) => (
+                  <li key={`${d.day}-${i}`} className="my-trips__stop">
+                    {s.time && <span className="my-trips__stop-time">{s.time}</span>}
+                    <span>{s.name}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ol>
+    </div>
+  );
 }
 
 /** Format an ISO timestamp for display; returns null for an unparseable value. */
