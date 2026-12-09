@@ -190,7 +190,7 @@ export function mapDays(input: MapDaysInput): MapDaysResult {
       }
       const fb = input.fallback?.fallback.get(c.placeId);
       if (fb) act.priceFallback = fb;
-      for (const k of ["tip", "booking", "bestTime"] as const) {
+      for (const k of ["tip", "booking", "bestTime", "parking"] as const) {
         const w = e?.webDetails[k];
         if (w) used.add(w.sourceUrl);
       }

@@ -12,6 +12,7 @@ import { ENRICH_RESERVE_MS, MIN_STEP_MS } from "@/lib/itinerary/constants";
 // Type-only: a value import would create a cycle (lib/obscura/extract.ts imports pickWebPriceChecked from here).
 import type { ExtractionService, ExtractionStopInput } from "@/lib/obscura/service";
 import { MAX_SOURCES } from "@/lib/grounding/sources";
+import { isLikelyPaidAttraction } from "@/lib/itinerary/paid-landmark";
 import { extractPrices } from "@/lib/price-extractor";
 import type { SourceLink, WebDetail, WebDetails } from "@/lib/types";
 import { isValidWebFields } from "@/lib/web-price-sources";
@@ -45,6 +46,8 @@ export interface EnrichedStop {
   candidate?: { price: AcceptedPrice; needsReference: boolean };
   /** Opening hours read from a page by browser extraction. */
   hours?: WebDetail;
+  /** Parking text read from a page by browser extraction. */
+  parking?: WebDetail;
 }
 export type EnrichmentStatus = "ok" | "partial" | "not-checked";
 export interface EnrichmentResult {
@@ -120,8 +123,11 @@ export function pickWebPriceChecked(
 ): PickedWebPrice | undefined {
   try {
     if (!set || !Array.isArray(set.snippets) || set.snippets.length === 0) return undefined;
-    const c: WebCheckContext = { ...ctx, evidence: set };
-    const allowFree = ctx.kind === "entry-fee";
+    // A well-known paid attraction is never accepted as free from a "free entry" snippet, and its
+    // verified price is checked against the luxury bound (landmark tickets exceed mid-budget caps).
+    const paidLandmark = !!place && isLikelyPaidAttraction(place.placeName, place.primaryType);
+    const c: WebCheckContext = { ...ctx, evidence: set, ...(paidLandmark ? { budget: "luxury" as const } : {}) };
+    const allowFree = ctx.kind === "entry-fee" && !paidLandmark;
     // Returns null when the candidate is rejected as implausible.
     const plausible = (snip: EvidenceSet["snippets"][number], inr: number): { needsReference: boolean } | null => {
       if (!place) return { needsReference: false };
@@ -269,6 +275,17 @@ async function mergeObscura(
         stop.hours = detail;
         stop.webDetails.hours = detail;
         addSource(res.sourceHost, res.sourceUrl, res.sourceHost);
+      } else if (res.dataType === "parking" && res.parking && input.needParking && !stop.parking) {
+        const detail: WebDetail = {
+          text: res.parking.text,
+          sourceUrl: res.sourceUrl,
+          sourceHost: res.sourceHost,
+          checkedAt: res.retrievedAt,
+        };
+        if (detail.text.length < 1 || detail.text.length > MAX_SNIPPET_CHARS || !isValidWebFields(detail)) continue;
+        stop.parking = detail;
+        stop.webDetails.parking = detail;
+        addSource(res.sourceHost, res.sourceUrl, res.sourceHost);
       }
     }
   }
@@ -400,7 +417,9 @@ export async function enrichStops(
       if (deps.obscura && s.kind !== "meal") {
         const needPrice = !price;
         const needHours = s.hoursUnlisted === true;
-        if (needPrice || needHours) {
+        // Every sight stop has no parking detail at this point, so it asks for parking too.
+        const needParking = !details.parking;
+        if (needPrice || needHours || needParking) {
           obscuraInputs.push({
             placeId: s.placeId,
             name: s.name,
@@ -408,6 +427,7 @@ export async function enrichStops(
             kind: "sight",
             needPrice,
             needHours,
+            needParking,
             evidence: set,
             costClass: classOf.get(s.placeId) ?? "paid-sight",
             budget,

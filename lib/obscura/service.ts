@@ -16,6 +16,7 @@
 import { obscuraRuntimeConfig, type ObscuraRuntimeConfig } from "@/lib/config";
 import type { BudgetLevel, CityTier, CostClass } from "@/lib/cost-caps";
 import { MIN_STEP_MS } from "@/lib/itinerary/constants";
+import { MAX_SNIPPET_CHARS } from "@/lib/web-pricing/evidence";
 import {
   obscuraRender,
   type ObscuraFetch,
@@ -28,7 +29,8 @@ import { isValidWebFields } from "@/lib/web-price-sources";
 import type { EvidenceSet } from "@/lib/web-pricing/evidence";
 import { pickCandidateUrls } from "./candidates";
 import { ExtractionCache, cacheKey } from "./cache";
-import { extractHoursFromPage, extractPriceFromPage } from "./extract";
+import { extractHoursFromPage, extractParkingFromPage, extractPriceFromPage } from "./extract";
+import { pageWithLocalPricesAsInr, type RatesFn } from "./local-currency";
 import {
   HostGate,
   Semaphore,
@@ -62,6 +64,12 @@ export interface ExtractionStopInput {
   kind?: "sight" | "meal";
   needPrice: boolean;
   needHours: boolean;
+  /**
+   * The stop has no parking detail yet. Parking rides along on pages opened for price or hours.
+   * A stop that needs only parking may open up to MAX_URLS_PER_STOP pages, after all price/hours
+   * stops, inside the same per-call page cap.
+   */
+  needParking?: boolean;
   /** The SearXNG evidence set already built for this stop. */
   evidence: EvidenceSet | undefined;
   costClass: CostClass;
@@ -77,6 +85,8 @@ export interface ExtractionServiceDeps {
   gate?: HostGate;
   semaphore?: Semaphore;
   config?: ObscuraRuntimeConfig;
+  /** INR -> currency rates for foreign amounts on a page. Defaults to the app FX service. */
+  getRates?: RatesFn;
   /** Receives the one counts-only line. Defaults to console.info. */
   logger?: (line: string) => void;
 }
@@ -117,11 +127,13 @@ interface Run {
 interface Wants {
   price: boolean;
   hours: boolean;
+  parking: boolean;
 }
 
 interface UrlValues {
   price?: ExtractionResult;
   hours?: ExtractionResult;
+  parking?: ExtractionResult;
 }
 
 interface RobotsEntry {
@@ -332,6 +344,7 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
       const stamp = now();
       const keyPrice = cacheKey(url, "attraction-price");
       const keyHours = cacheKey(url, "opening-hours");
+      const keyParking = cacheKey(url, "parking");
 
       if (outcome.kind === "blocked") {
         markBlocked(run, shared, host, outcome.retryAfterSec);
@@ -340,6 +353,7 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
       if (outcome.kind !== "ok") {
         if (wants.price && keyPrice) shared.cache.set(keyPrice, { kind: "none" }, stamp);
         if (wants.hours && keyHours) shared.cache.set(keyHours, { kind: "none" }, stamp);
+        if (wants.parking && keyParking) shared.cache.set(keyParking, { kind: "none" }, stamp);
         return values;
       }
 
@@ -352,7 +366,8 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
 
       if (finalOk && finalHost) {
         if (wants.price) {
-          const price = extractPriceFromPage(page, {
+          const inrPage = await pageWithLocalPricesAsInr(page, deps.getRates);
+          const price = extractPriceFromPage(inrPage, {
             name: stop.name,
             primaryType: stop.primaryType,
             key: stop.placeId,
@@ -394,8 +409,31 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
             };
           }
         }
+        if (wants.parking) {
+          const pk = extractParkingFromPage(page);
+          const retrievedAt = new Date(stamp).toISOString();
+          if (
+            pk &&
+            pk.text.length >= 1 &&
+            pk.text.length <= MAX_SNIPPET_CHARS &&
+            isValidWebFields({ sourceUrl: page.finalUrl, sourceHost: finalHost, checkedAt: retrievedAt })
+          ) {
+            values.parking = {
+              dataType: "parking",
+              sourceUrl: page.finalUrl,
+              sourceHost: finalHost,
+              retrievedAt,
+              method: page.method,
+              accuracy: "approximate",
+              parking: { text: pk.text },
+            };
+          }
+        }
       }
 
+      if (wants.parking && keyParking) {
+        shared.cache.set(keyParking, values.parking ? { kind: "value", result: values.parking } : { kind: "none" }, stamp);
+      }
       if (wants.price && keyPrice) {
         shared.cache.set(keyPrice, values.price ? { kind: "value", result: values.price } : { kind: "none" }, stamp);
       }
@@ -421,21 +459,27 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
     const host = hostOf(url);
     const keyPrice = cacheKey(url, "attraction-price");
     const keyHours = cacheKey(url, "opening-hours");
-    if (!host || !keyPrice || !keyHours) {
+    const keyParking = cacheKey(url, "parking");
+    if (!host || !keyPrice || !keyHours || !keyParking) {
       run.counts.skipped++;
       return {};
     }
 
     // Cache: a value or a recorded "none" for every wanted type means no new page open.
+    // Parking never forces a page open for a stop that wants price or hours: it only rides along.
     const at = now();
     const cp = wants.price ? shared.cache.get(keyPrice, at) : undefined;
     const ch = wants.hours ? shared.cache.get(keyHours, at) : undefined;
+    const ck = wants.parking ? shared.cache.get(keyParking, at) : undefined;
     const priceCovered = !wants.price || (cp !== undefined && cp.kind !== "blocked");
     const hoursCovered = !wants.hours || (ch !== undefined && ch.kind !== "blocked");
-    if (priceCovered && hoursCovered) {
+    const parkingCovered = !wants.parking || (ck !== undefined && ck.kind !== "blocked");
+    const primary = wants.price || wants.hours;
+    if (primary ? priceCovered && hoursCovered : parkingCovered) {
       const out: UrlValues = {};
       if (cp?.kind === "value") out.price = cp.result;
       if (ch?.kind === "value") out.hours = ch.result;
+      if (ck?.kind === "value") out.parking = ck.result;
       return out;
     }
 
@@ -444,7 +488,7 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
       return {};
     }
 
-    const tag = `page|${wants.price ? "p" : ""}${wants.hours ? "h" : ""}|${stop.placeId}`;
+    const tag = `page|${wants.price ? "p" : ""}${wants.hours ? "h" : ""}${wants.parking ? "k" : ""}|${stop.placeId}`;
     const flightKey = cacheKey(url, tag);
     if (!flightKey) {
       run.counts.skipped++;
@@ -472,10 +516,13 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
       const wants: Wants = {
         price: !!stop.needPrice && needsPrice({ kind, price: undefined }),
         hours: !!stop.needHours && needsHours({ kind, hoursUnlisted: true }),
+        parking: !!stop.needParking && kind === "sight",
       };
-      if (!wants.price && !wants.hours) return;
+      if (!wants.price && !wants.hours && !wants.parking) return;
+      const primary = wants.price || wants.hours;
       const urls = pickCandidateUrls(stop.evidence, {
         denylistExtra: cfg.denylistExtra,
+        placeName: stop.name,
         max: MAX_URLS_PER_STOP,
       });
       if (urls.length === 0) {
@@ -485,11 +532,21 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
       const found: ExtractionResult[] = [];
       let gotPrice = false;
       let gotHours = false;
+      let gotParking = false;
       for (const url of urls) {
         if (run.finished) break;
-        const w: Wants = { price: wants.price && !gotPrice, hours: wants.hours && !gotHours };
-        if (!w.price && !w.hours) break;
+        const w: Wants = {
+          price: wants.price && !gotPrice,
+          hours: wants.hours && !gotHours,
+          parking: wants.parking && !gotParking,
+        };
+        // Parking alone never keeps a price/hours stop going to another page.
+        if (primary ? !w.price && !w.hours : !w.parking) break;
         const v = await tryUrl(run, cfg, shared, stop, url, w);
+        if (v.parking && !gotParking) {
+          found.push(v.parking);
+          gotParking = true;
+        }
         if (v.price && !gotPrice) {
           found.push(v.price);
           gotPrice = true;
@@ -515,7 +572,7 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
       if (!cfg || !Array.isArray(stops) || stops.length === 0) return result;
       const budget = typeof opts?.budgetMs === "number" && Number.isFinite(opts.budgetMs) ? opts.budgetMs : 0;
       const counts: Counts = { attempts: 0, ok: 0, blocked: 0, timeout: 0, failed: 0, skipped: 0 };
-      const wanting = stops.filter((s) => s && (s.needPrice || s.needHours));
+      const wanting = stops.filter((s) => s && (s.needPrice || s.needHours || s.needParking));
       if (wanting.length === 0) return result;
 
       if (budget < MIN_STEP_MS) {
@@ -535,12 +592,19 @@ export function createExtractionService(deps: ExtractionServiceDeps = {}): Extra
         finished: false,
       };
       // Stops that need a price go before stops that only need hours (stable order otherwise).
-      const ordered = [...wanting.filter((s) => s.needPrice), ...wanting.filter((s) => !s.needPrice)];
+      // Stops that need only parking run last, after every price/hours stop has finished, so they
+      // can only use page opens that those stops left unused.
+      const primaryStops = wanting.filter((s) => s.needPrice || s.needHours);
+      const ordered = [...primaryStops.filter((s) => s.needPrice), ...primaryStops.filter((s) => !s.needPrice)];
+      const parkingOnly = wanting.filter((s) => !s.needPrice && !s.needHours);
       const gathered = new Map<string, ExtractionResult[]>();
       const timer = sleepSentinel<"budget">(Math.min(budget, cfg.maxBudgetMs), "budget");
       try {
         await Promise.race([
-          Promise.all(ordered.map((s) => runStop(run, cfg, shared, s, gathered))),
+          (async () => {
+            await Promise.all(ordered.map((s) => runStop(run, cfg, shared, s, gathered)));
+            await Promise.all(parkingOnly.map((s) => runStop(run, cfg, shared, s, gathered)));
+          })(),
           timer.promise,
         ]);
       } finally {

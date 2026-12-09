@@ -114,7 +114,7 @@ export function serializeResult(r: ExtractionResult): string {
 
 const METHODS: readonly ObscuraMethod[] = ["obscura-text", "obscura-markdown", "obscura-eval"];
 const ACCURACIES: readonly ObscuraAccuracy[] = ["verified-on-page", "approximate"];
-const DATA_TYPES: readonly ObscuraDataType[] = ["attraction-price", "ticket-price", "opening-hours"];
+const DATA_TYPES: readonly ObscuraDataType[] = ["attraction-price", "ticket-price", "opening-hours", "parking"];
 
 function isObj(v: unknown): v is Record<string, unknown> {
   return typeof v === "object" && v !== null && !Array.isArray(v);
@@ -175,6 +175,11 @@ export function deserializeResult(s: string): ExtractionResult | null {
       const days = parseHoursValue(h.days);
       if (!days) return null;
       out.hours = { text: h.text, days };
+    }
+    if (v.parking !== undefined) {
+      const p = v.parking;
+      if (!isObj(p) || typeof p.text !== "string") return null;
+      out.parking = { text: p.text };
     }
     return out;
   } catch {

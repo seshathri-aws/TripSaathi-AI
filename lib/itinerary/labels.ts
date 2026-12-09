@@ -126,6 +126,7 @@ export function dateSpanNotice(span: number | null, tripLength: number): string 
 export const TIP_LABEL = "Tip";
 export const BOOKING_LABEL = "Booking";
 export const BEST_TIME_LABEL = "Best time";
+export const PARKING_LABEL = "Parking";
 
 /** Summary label for the activities line when any Stop is a places-first Stop. */
 export const ACTIVITIES_WEB_ONLY_LABEL = "Activities (web prices only)";

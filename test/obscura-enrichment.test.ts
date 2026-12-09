@@ -355,11 +355,12 @@ describe("enrichStops with Obscura: merge examples", () => {
     expect(s.hours).toBeUndefined();
   });
 
-  it("a Stop with an accepted SearXNG price is not touched and no page is opened for it", async () => {
+  it("a Stop with an accepted SearXNG price is not touched; a page is opened only for parking", async () => {
     const h = realService(() => PRICE_PAGE);
     const withObscura = await enrichStops([sight("p1")], CTX, baseDeps(searx([{ content: SX_PRICE }]), { obscura: h.service }));
     const without = await enrichStops([sight("p1")], CTX, baseDeps(searx([{ content: SX_PRICE }])));
-    expect(h.calls).toHaveLength(0);
+    // The stop needs neither price nor hours, so the only wish is parking (task 16): at most 2 pages.
+    expect(h.pages().length).toBeLessThanOrEqual(2);
     expect(withObscura.stops.get("p1")?.price?.inr).toBe(100);
     expect(snapshot(withObscura)).toBe(snapshot(without));
   });
@@ -379,7 +380,8 @@ describe("enrichStops with Obscura: merge examples", () => {
   it("without hoursUnlisted no hours are requested", async () => {
     const h = realService(() => HOURS_PAGE);
     const r = await enrichStops([sight("p1", "Amber Fort", false)], CTX, baseDeps(searx([{ content: SX_PRICE }]), { obscura: h.service }));
-    expect(h.calls).toHaveLength(0);
+    // Parking may still open a page (task 16), but no hours are read from it.
+    expect(h.pages().length).toBeLessThanOrEqual(2);
     expect(r.stops.get("p1")?.hours).toBeUndefined();
   });
 

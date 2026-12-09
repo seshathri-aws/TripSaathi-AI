@@ -46,6 +46,8 @@ export function sanitizeWebDetails(raw: unknown): WebDetails | undefined {
     if (bestTime) out.bestTime = bestTime;
     const hours = readDetail(r.hours);
     if (hours) out.hours = hours;
+    const parking = readDetail(r.parking);
+    if (parking) out.parking = parking;
     if (r.priceKind === "entry" || r.priceKind === "typical") {
       out.priceKind = r.priceKind;
     }

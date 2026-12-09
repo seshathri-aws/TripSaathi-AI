@@ -17,6 +17,27 @@ export interface PickCandidateOptions {
   denylistExtra?: readonly string[];
   /** Upper bound, never above MAX_CANDIDATES_PER_ITEM. */
   max?: number;
+  /** Place name; a host that spells it (burjkhalifa.ae for "Burj Khalifa") ranks as official. */
+  placeName?: string;
+}
+
+const NAME_STOP_WORDS = new Set(["the", "and", "of", "at", "in", "to", "de", "la", "al"]);
+
+/** True when the host's own label spells the first two distinctive words of the place name. */
+export function hostSpellsPlaceName(host: string, placeName: string | undefined): boolean {
+  try {
+    const words = String(placeName ?? "")
+      .toLowerCase()
+      .split(/[^a-z0-9]+/)
+      .filter((w) => w.length >= 3 && !NAME_STOP_WORDS.has(w));
+    const joined = words.slice(0, 2).join("");
+    if (joined.length < 6) return false;
+    const labels = bareHost(host).split(".");
+    const own = labels.slice(0, Math.max(1, labels.length - 1)).join("");
+    return own.replace(/[^a-z0-9]/g, "").includes(joined);
+  } catch {
+    return false;
+  }
 }
 
 function bareHost(h: string): string {
@@ -62,7 +83,12 @@ export function pickCandidateUrls(
       } catch {
         continue;
       }
-      const rank = matchesOfficialHost(host, opts.officialHost) ? 0 : isOfficialLookingHost(host) ? 1 : 2;
+      const rank =
+        matchesOfficialHost(host, opts.officialHost) || hostSpellsPlaceName(host, opts.placeName)
+          ? 0
+          : isOfficialLookingHost(host)
+            ? 1
+            : 2;
       ranked.push({ url: allowed, rank, order: order++ });
     }
     ranked.sort((a, b) => a.rank - b.rank || a.order - b.order);

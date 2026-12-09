@@ -12,6 +12,7 @@ import type { CostClass } from "@/lib/cost-caps";
 import { localToInr } from "@/lib/currency/format";
 import { getRates as defaultGetRates, type FxResult } from "@/lib/currency/fx-service";
 import { MIN_STEP_MS } from "@/lib/itinerary/constants";
+import { isLikelyPaidAttraction } from "@/lib/itinerary/paid-landmark";
 import { sanitizeForPrompt } from "@/lib/itinerary/misc-estimate-shared";
 import { extractFirstJsonObject } from "@/lib/price-validator";
 import type { PlacePriceInfo } from "@/lib/providers/google-places";
@@ -102,6 +103,19 @@ function budgetText(level: unknown): string {
   return level === "budget" || level === "mid" || level === "luxury" ? level : "mid";
 }
 
+/** True for a sight that is a well-known paid attraction: a "free" claim for it is not believed. */
+function claimsFreeIsImplausible(s: FallbackStopInput): boolean {
+  return s.costClass !== "meal" && isLikelyPaidAttraction(s.title, s.primaryType);
+}
+
+/** Drops a Google "free" level or 0-0 range for a well-known paid attraction. */
+function withoutFreeClaim(s: FallbackStopInput, g: PlacePriceInfo | null | undefined): PlacePriceInfo | null | undefined {
+  if (!g || !claimsFreeIsImplausible(s)) return g;
+  const freeRange = !!g.range && g.range.highInr <= 0;
+  const freeLevel = !g.range && g.level === 0;
+  return freeRange || freeLevel ? null : g;
+}
+
 function normTitle(t: string): string {
   return t.toLowerCase().replace(/\s+/g, " ").trim();
 }
@@ -176,6 +190,7 @@ export function parseEstimates(
       if (!Number.isInteger(lowInr) || !Number.isInteger(highInr)) continue;
       if (lowInr < 0 || lowInr > highInr) continue;
       if (highInr > ceilingFor(stop.costClass, stop.primaryType)) continue;
+      if (highInr === 0 && claimsFreeIsImplausible(stop)) continue;
       const basis = typeof r.basis === "string" ? sanitizeForPrompt(r.basis, BASIS_MAX) : "";
       out.set(stop.placeId, { lowInr, highInr, basis });
     }
@@ -308,7 +323,7 @@ export async function applyPriceFallback(
     const needAi: FallbackStopInput[] = [];
     for (const s of stops) {
       if (s.webCandidate && !unverified.has(s.placeId)) continue;
-      const g = info.get(s.placeId);
+      const g = withoutFreeClaim(s, info.get(s.placeId));
       const entry: PriceFallback = fallback.get(s.placeId) ?? {};
       if (g && g.range) {
         const from = fromByPlace.get(s.placeId);

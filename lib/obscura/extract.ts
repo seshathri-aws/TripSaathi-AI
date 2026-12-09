@@ -10,6 +10,7 @@
 import { PRICE_MAX_INR } from "@/lib/price-limits";
 import { extractPrices } from "@/lib/price-extractor";
 import { pickWebPriceChecked } from "@/lib/itinerary/enrichment";
+import { isInjectionText } from "@/lib/grounding/sanitize";
 import { hasCertaintyClaim } from "@/lib/itinerary/labels";
 import { isValidWebFields } from "@/lib/web-price-sources";
 import type { BudgetLevel, CityTier, CostClass } from "@/lib/cost-caps";
@@ -441,6 +442,55 @@ export function formatHours(h: HoursValue): string {
     return parts.join("; ");
   } catch {
     return "";
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Parking
+// ---------------------------------------------------------------------------
+
+export const MAX_PARKING_CHARS = 240;
+const PARKING_WORD = /\b(?:parking|car[\s-]?parks?|valet|park\s+at|park\s+(?:your|the)\s+car)\b/i;
+const PARKING_AMOUNT = /(?:\b(?:aed|inr|usd|eur|gbp|rs\.?)\s*\d|[₹$€£]\s*\d|\d\s*(?:aed|inr|rs\b)|\bfree\b|\bcomplimentary\b)/i;
+const SENTENCE_SPLIT = /(?<=[.!?])\s+|\s+[|•·]\s+/;
+
+/** Plain text only: no tags, no links, no markdown characters, no leftover list marks. */
+function plainParkingText(s: string): string {
+  return s
+    .replace(/<[^>]*>/g, " ")
+    .replace(/\bhttps?:\/\/\S+|\bwww\.\S+/gi, " ")
+    .replace(/[`*_#<>[\]{}\\]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+/**
+ * Finds one short sentence about parking (parking, car park, valet, park at, parking fee).
+ * A sentence with an amount or "free" wins over one without. The text is sanitised, stripped to
+ * plain text and cut at 240 characters. A sentence that looks like an instruction to a model, or
+ * that claims certainty, is skipped. Never throws.
+ */
+export function extractParkingFromPage(page: ObscuraPage): { text: string } | undefined {
+  try {
+    const text = sanitizePageText(page?.text);
+    if (!text) return undefined;
+    let plain: string | undefined;
+    let withAmount: string | undefined;
+    for (const raw of text.split(SENTENCE_SPLIT)) {
+      if (raw.length > 4000 || !PARKING_WORD.test(raw)) continue;
+      const s = cutChars(plainParkingText(raw), MAX_PARKING_CHARS).trim();
+      if (s.length < 8 || !PARKING_WORD.test(s)) continue;
+      if (isInjectionText(raw) || hasCertaintyClaim(s)) continue;
+      if (PARKING_AMOUNT.test(s)) {
+        withAmount = s;
+        break;
+      }
+      plain ??= s;
+    }
+    const out = withAmount ?? plain;
+    return out ? { text: out } : undefined;
+  } catch {
+    return undefined;
   }
 }
 

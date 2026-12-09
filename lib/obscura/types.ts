@@ -7,7 +7,7 @@ export type ObscuraMethod = "obscura-text" | "obscura-markdown" | "obscura-eval"
 
 export type ObscuraAccuracy = "verified-on-page" | "approximate";
 
-export type ObscuraDataType = "attraction-price" | "ticket-price" | "opening-hours";
+export type ObscuraDataType = "attraction-price" | "ticket-price" | "opening-hours" | "parking";
 
 /** Day 0 = Sunday ... 6 = Saturday. Times are minutes from midnight. */
 export interface HoursValue {
@@ -27,6 +27,8 @@ export interface ExtractionResult {
   accuracy: ObscuraAccuracy;
   price?: { inr: number; kind: "entry" | "typical"; basis: string; needsReference: boolean };
   hours?: { text: string; days: HoursValue };
+  /** One short plain-text parking sentence from the page (at most 240 characters). */
+  parking?: { text: string };
 }
 
 export type CacheOutcome =

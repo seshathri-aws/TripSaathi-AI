@@ -25,6 +25,7 @@ import {
   TIP_LABEL,
   BOOKING_LABEL,
   BEST_TIME_LABEL,
+  PARKING_LABEL,
   priceBadgeText,
 } from "@/lib/itinerary/labels";
 import { SourceLink, CheckedAt } from "@/components/web-price-bits";
@@ -200,6 +201,9 @@ export function StopMeta({ a, hasNext }: StopMetaProps) {
           <DetailLine label={TIP_LABEL} detail={wd.tip} missing={NO_TIP_TEXT} checked={wd.checked === true} unavailable={wd.unavailable === true} />
           <DetailLine label={BOOKING_LABEL} detail={wd.booking} missing={NO_BOOKING_TEXT} checked={wd.checked === true} unavailable={wd.unavailable === true} />
           <DetailLine label={BEST_TIME_LABEL} detail={wd.bestTime} missing={NO_BEST_TIME_TEXT} checked={wd.checked === true} unavailable={wd.unavailable === true} />
+          {usableDetail(wd.parking) && (
+            <DetailLine label={PARKING_LABEL} detail={wd.parking} missing="" checked={true} />
+          )}
         </>
       )}
     </span>

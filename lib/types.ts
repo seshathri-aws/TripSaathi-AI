@@ -177,6 +177,8 @@ export interface WebDetails {
   bestTime?: WebDetail;
   /** Opening hours found by browser extraction; shown as "Typical hours". */
   hours?: WebDetail;
+  /** Parking information found by browser extraction; shown as "Parking" only when present. */
+  parking?: WebDetail;
   /** Which price kind the top-level price is: entry or ticket price (sights) or typical cost (meals). */
   priceKind?: "entry" | "typical";
   /** true when the price lookup was unavailable (SearXNG down), so the Stop was not checked. */
