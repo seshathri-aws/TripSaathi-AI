@@ -22,7 +22,7 @@ const DEFAULT_IMAGE_HOST_ALLOWLIST = [
 ];
 
 const OLD_UA = "TripsaathiAI/1.0 (image thumbnails)";
-const NEW_UA = "TripGenie/1.0 (https://github.com/justsehwag/TripGenie)";
+const NEW_UA = "TripGenie/1.0 (https://github.com/seshathri-aws/TripSaathi-AI)";
 const WIKI = "https://en.wikipedia.org";
 const TIMEOUT_MS = 10000;
 const REPRO_QUERIES = ["Taj Mahal India", "Goa"];

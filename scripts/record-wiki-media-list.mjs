@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const OUT = join(ROOT, "test", "fixtures", "wikipedia", "eiffel-tower.media.json");
 const URL_ = "https://en.wikipedia.org/api/rest_v1/page/media-list/Eiffel_Tower";
-const UA = "TripGenie/1.0 (https://github.com/justsehwag/TripGenie)";
+const UA = "TripGenie/1.0 (https://github.com/seshathri-aws/TripSaathi-AI)";
 const REJECT = /\.svg|\b(flag|logo|map|locator|emblem|coat[ _]of[ _]arms|icon|symbol)\b|[_ .-](flag|logo|map|locator|emblem|icon|symbol)[_ .-]/i;
 
 const res = await fetch(URL_, { headers: { "User-Agent": UA, Accept: "application/json" } });

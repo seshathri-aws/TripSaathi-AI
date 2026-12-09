@@ -241,7 +241,7 @@ export function webPricingEnabled(): boolean {
 }
 
 /** Default contact placed in the Wikimedia User-Agent (Req 11.4). */
-const DEFAULT_WIKIMEDIA_CONTACT = "https://github.com/justsehwag/TripGenie";
+const DEFAULT_WIKIMEDIA_CONTACT = "https://github.com/seshathri-aws/TripSaathi-AI";
 
 /**
  * Contact string for the Wikimedia `User-Agent`. Read on every call from

@@ -16,9 +16,9 @@ afterEach(() => {
 describe("wikimediaContact", () => {
   it("defaults to the repository URL when unset or blank", () => {
     delete process.env[KEY];
-    expect(wikimediaContact()).toBe("https://github.com/justsehwag/TripGenie");
+    expect(wikimediaContact()).toBe("https://github.com/seshathri-aws/TripSaathi-AI");
     process.env[KEY] = "   ";
-    expect(wikimediaContact()).toBe("https://github.com/justsehwag/TripGenie");
+    expect(wikimediaContact()).toBe("https://github.com/seshathri-aws/TripSaathi-AI");
   });
 
   it("returns the trimmed override", () => {
